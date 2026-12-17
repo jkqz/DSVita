@@ -66,6 +66,9 @@ pub struct Gpu3DShaderPrograms {
     pub screen_width: GLint,
     pub toon_table: GLint,
     pub toon_highlight: GLint,
+    pub fog_params: GLint,
+    pub fog_color: GLint,
+    pub fog_table: GLint,
 }
 
 impl Gpu3DShaderPrograms {
@@ -92,6 +95,9 @@ impl Gpu3DShaderPrograms {
         let screen_width = gl::GetUniformLocation(program, c"screenWidth".as_ptr() as _);
         let toon_table = gl::GetUniformLocation(program, c"toonTable".as_ptr() as _);
         let toon_highlight = gl::GetUniformLocation(program, c"toonHighlight".as_ptr() as _);
+        let fog_params = gl::GetUniformLocation(program, c"fogParams".as_ptr() as _);
+        let fog_color = gl::GetUniformLocation(program, c"fogColor".as_ptr() as _);
+        let fog_table = gl::GetUniformLocation(program, c"fogTable".as_ptr() as _);
 
         gl::UseProgram(previous_program as _);
 
@@ -102,6 +108,9 @@ impl Gpu3DShaderPrograms {
             screen_width,
             toon_table,
             toon_highlight,
+            fog_params,
+            fog_color,
+            fog_table,
         }
     }
 

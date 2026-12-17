@@ -1,6 +1,7 @@
 float4 out gl_Position : POSITION;
 float4 out oColor : COLOR0;
 float2 out oTexCoords : TEXCOORD0;
+float2 out oDepthZW : TEXCOORD1;
 
 uniform float screenWidth;
 
@@ -9,5 +10,6 @@ void main(float4 position, float2 texCoords, float4 viewport, float4 color, floa
     oTexCoords = texCoords / (texSize * 8.0);
     float2 screenDims = float2(255.0, 191.0);
     gl_Position = position;
+    oDepthZW = position.zw;
     gl_Position.xy = (gl_Position.w * (viewport.zw + viewport.xy - screenDims) + (viewport.zw - viewport.xy) * gl_Position.xy) / float2(screenWidth, 191.0);
 }

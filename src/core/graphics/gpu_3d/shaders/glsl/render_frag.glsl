@@ -5,17 +5,43 @@ uniform float polygonAttrsF;
 uniform float texImageParamF;
 uniform float toonHighlight;
 uniform vec3 toonTable[32];
+// x: fog mode (0 = off, 1 = color and alpha, 2 = alpha only)
+// y: fog offset in 24 bit depth units
+// z: depth to fog table index scale (2^shift / 2^19)
+// w: 1 = fog alpha, 0 = leave alpha alone (translucent pass, alpha is the blend factor)
+uniform vec4 fogParams;
+uniform vec4 fogColor;
+uniform float fogTable[32];
 
 uniform sampler2D tex;
 
 in vec4 oColor;
 in vec2 oTexCoords;
+in vec2 oDepthZW;
 
 layout (location = 0) out vec4 color;
 
 const vec2 texModLookup[3] = vec2[3](
     vec2(2.0, 1.0), vec2(1.0, 2.0), vec2(2.0, 2.0)
 );
+
+float fogDensity() {
+#ifdef W_DEPTH_BUFFER
+    float depth = oDepthZW.y / 4096.0;
+#else
+    float depth = oDepthZW.x / oDepthZW.y * 0.5 + 0.5;
+#endif
+    float z = clamp(depth, 0.0, 1.0) * 16777215.0;
+    float t = max(z - fogParams.y, 0.0) * fogParams.z;
+    int index = int(t);
+    float density;
+    if (index >= 32) {
+        density = fogTable[31];
+    } else {
+        density = mix(fogTable[max(index - 1, 0)], fogTable[index], fract(t));
+    }
+    return density >= 127.0 ? 1.0 : density / 128.0;
+}
 
 void main() {
     vec4 texColor = texture(tex, oTexCoords);
@@ -60,6 +86,16 @@ void main() {
         color.a = oColor.a;
     } else {
         color = oColor;
+    }
+
+    if (fogParams.x != 0.0 && (polygonAttrs & 0x100) != 0) {
+        float density = fogDensity();
+        if (fogParams.x == 1.0) {
+            color.rgb = mix(color.rgb, fogColor.rgb, density);
+        }
+        if (fogParams.w != 0.0) {
+            color.a = mix(color.a, fogColor.a, density);
+        }
     }
 
 #ifdef W_DEPTH_BUFFER

@@ -8,6 +8,7 @@ in vec2 texSize;
 
 out vec4 oColor;
 out vec2 oTexCoords;
+out vec2 oDepthZW;
 
 uniform float screenWidth;
 
@@ -16,5 +17,6 @@ void main() {
     oTexCoords = texCoords / (texSize * 8.0);
     vec2 screenDims = vec2(255.0, 191.0);
     gl_Position = position;
+    oDepthZW = position.zw;
     gl_Position.xy = (gl_Position.w * (viewport.zw + viewport.xy - screenDims) + (viewport.zw - viewport.xy) * gl_Position.xy) / vec2(screenWidth, 191.0);
 }

@@ -127,6 +127,68 @@ impl Default for Gpu3DRendererInner {
     }
 }
 
+impl Gpu3DRendererInner {
+    // Fog is applied with color and alpha (1), alpha only (2), or not at all (0)
+    fn fog_mode(&self) -> f32 {
+        if !self.disp_cnt.fog_master_enable() {
+            0.0
+        } else if self.disp_cnt.alpha_mode() {
+            2.0
+        } else {
+            1.0
+        }
+    }
+
+    fn fog_offset_24(&self) -> f32 {
+        ((self.fog_offset & 0x7FFF) as u32 * 0x200) as f32
+    }
+
+    fn fog_depth_scale(&self) -> f32 {
+        (1u32 << u8::from(self.disp_cnt.fog_depth_shift())) as f32 / (1u32 << 19) as f32
+    }
+
+    fn fog_colorf(&self) -> [f32; 4] {
+        let [r, g, b] = rgb5_to_float8((self.fog_color & 0x7FFF) as u16);
+        [r, g, b, ((self.fog_color >> 16) & 0x1F) as f32 / 31.0]
+    }
+
+    // Same lookup as the render shader, for a 24 bit depth value
+    fn fog_density(&self, depth: u32) -> f32 {
+        let t = (depth as f32 - self.fog_offset_24()).max(0.0) * self.fog_depth_scale();
+        let index = t as usize;
+        let density = if index >= 32 {
+            self.fog_table[31] as f32
+        } else {
+            let lo = self.fog_table[index.saturating_sub(1)] as f32;
+            let hi = self.fog_table[index] as f32;
+            lo + (hi - lo) * t.fract()
+        };
+        if density >= 127.0 {
+            1.0
+        } else {
+            density / 128.0
+        }
+    }
+
+    // The rear plane is fogged like a polygon at the clear depth when its fog bit is set
+    fn fogged_clear_colorf(&self) -> [f32; 4] {
+        let mut color = self.clear_colorf;
+        let mode = self.fog_mode();
+        if mode == 0.0 || !self.clear_color.fog() {
+            return color;
+        }
+        let depth = self.clear_depth as u32 & 0x7FFF;
+        let depth = depth * 0x200 + ((depth + 1) / 0x8000) * 0x1FF;
+        let density = self.fog_density(depth);
+        let fog_color = self.fog_colorf();
+        let start = if mode == 1.0 { 0 } else { 3 };
+        for i in start..4 {
+            color[i] += (fog_color[i] - color[i]) * density;
+        }
+        color
+    }
+}
+
 pub struct Gpu3DGl {
     vertices_buf: GLuint,
     program: Gpu3DShaderDepthPrograms,
@@ -930,7 +992,7 @@ impl Gpu3DRenderer {
 
         let guest_width = fbo.guest_width;
 
-        let [r, g, b, a] = self.inners[0].clear_colorf;
+        let [r, g, b, a] = self.inners[0].fogged_clear_colorf();
         gl::ClearColor(r, g, b, a);
 
         // gl::ClearDepth(self.inners[0].clear_depthf as _);
@@ -1000,6 +1062,20 @@ impl Gpu3DRenderer {
         gl::Uniform3fv(program.toon_table, 32, toon_table.as_ptr());
         gl::Uniform1f(program.toon_highlight, u8::from(self.inners[0].disp_cnt.polygon_attr_shading()) as f32);
 
+        let fog_mode = self.inners[0].fog_mode();
+        let fog_offset = self.inners[0].fog_offset_24();
+        let fog_scale = self.inners[0].fog_depth_scale();
+        gl::Uniform4f(program.fog_params, fog_mode, fog_offset, fog_scale, 1.0);
+        if fog_mode != 0.0 {
+            let [r, g, b, a] = self.inners[0].fog_colorf();
+            gl::Uniform4f(program.fog_color, r, g, b, a);
+            let mut fog_table = [0f32; 32];
+            for i in 0..32 {
+                fog_table[i] = (self.inners[0].fog_table[i] & 0x7F) as f32;
+            }
+            gl::Uniform1fv(program.fog_table, 32, fog_table.as_ptr());
+        }
+
         gl::BindBuffer(gl::ARRAY_BUFFER, self.gl.vertices_buf);
         #[cfg(not(target_os = "vita"))]
         {
@@ -1041,6 +1117,10 @@ impl Gpu3DRenderer {
 
             gl::BlendFuncSeparate(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA, gl::ONE, gl::ONE);
             gl::BlendEquationSeparate(gl::FUNC_ADD, gl::MAX);
+
+            // Hardware fogs the blended pixel; fogging the source alpha here would change the blend factor,
+            // so translucent polygons only get their color fogged
+            gl::Uniform4f(program.fog_params, fog_mode, fog_offset, fog_scale, 0.0);
 
             Self::draw_elements(true, program, &self.indices_translucent, &self.indices_translucent_batches);
         }
