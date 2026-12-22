@@ -644,6 +644,9 @@ pub fn actual_main() {
                     }
                     emu.cartridge.io.flush_save_buf(&last_save_time);
                 }
+                // Write out anything the game saved since the last periodic flush, otherwise
+                // saving right before quitting loses up to 3 seconds of save data
+                emu.cartridge.io.flush_save_buf(&last_save_time);
             })
             .unwrap();
 
@@ -790,6 +793,14 @@ pub fn actual_main() {
         process_3d_thread.join().unwrap();
         save_thread.join().unwrap();
         gpu_renderer.set_quit(false);
+    }
+
+    // Exiting by returning from main tears down vitaGL, the RA thread and the rest of the
+    // statics, which often crashes on the Vita (issue #172). Every game thread is joined and
+    // the save data is flushed by now, so end the process directly.
+    #[cfg(target_os = "vita")]
+    unsafe {
+        vitasdk_sys::sceKernelExitProcess(0);
     }
 
     // The RA request thread is joined by _ra_context_thread_guard's drop, after this point

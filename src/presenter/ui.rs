@@ -1105,24 +1105,37 @@ pub fn show_main_menu(
         Some((CartridgeIo::from_preview(preview, save_file).unwrap(), global_settings, config.settings, config.settings_file_path))
     }
 }
+/// Other storage devices scanned for roms besides the main data folder (issue #219), so roms
+/// can live on a second memory card or SD2Vita. Saves and settings always stay in the main
+/// data folder, keyed by rom file name.
+#[cfg(target_os = "vita")]
+const EXTRA_ROM_DIRS: &[&str] = &["uma0:data/dsvita", "imc0:data/dsvita", "xmc0:data/dsvita", "grw0:data/dsvita"];
+#[cfg(not(target_os = "vita"))]
+const EXTRA_ROM_DIRS: &[&str] = &[];
+
 unsafe fn load_cartridges(path: &std::path::Path) -> Vec<CartridgePreview> {
-    let mut cartridges: Vec<CartridgePreview> = match fs::read_dir(path) {
-        Ok(rom_dir) => rom_dir
-            .into_iter()
-            .filter_map(|entry| entry.ok())
-            .filter(|entry| entry.file_type().map_or(false, |ft| ft.is_file()))
-            .filter_map(|entry| {
-                let path = entry.path();
-                let name = path.file_name()?.to_str()?;
-                if name.to_lowercase().ends_with(".nds") {
-                    CartridgePreview::new(path).ok()
-                } else {
-                    None
-                }
-            })
-            .collect(),
-        Err(_) => Vec::new(),
-    };
+    let mut cartridges: Vec<CartridgePreview> = Vec::new();
+    let dirs = std::iter::once(path.to_path_buf()).chain(EXTRA_ROM_DIRS.iter().map(std::path::PathBuf::from));
+    for dir in dirs {
+        let Ok(rom_dir) = fs::read_dir(&dir) else { continue };
+        for entry in rom_dir.filter_map(|entry| entry.ok()) {
+            if !entry.file_type().map_or(false, |ft| ft.is_file()) {
+                continue;
+            }
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
+            if !name.to_lowercase().ends_with(".nds") {
+                continue;
+            }
+            // Saves are keyed by file name, so the first copy of a rom wins
+            if cartridges.iter().any(|c| c.file_name == name) {
+                continue;
+            }
+            if let Ok(preview) = CartridgePreview::new(path) {
+                cartridges.push(preview);
+            }
+        }
+    }
     cartridges.sort_by(|a, b| a.file_name.cmp(&b.file_name));
     cartridges
 }

@@ -2,7 +2,29 @@ use crate::logging::debug_println;
 use crate::savestate::Savestate;
 use crate::IS_DEBUG;
 use bilge::prelude::*;
-use chrono::{Datelike, Timelike};
+use chrono::{Datelike, NaiveDateTime, Timelike};
+
+// The Vita's newlib has no timezone database, so chrono::Local returns UTC there and games
+// showed the wrong hour (issue #210). Ask the system for its local time instead.
+#[cfg(target_os = "vita")]
+fn local_now() -> NaiveDateTime {
+    unsafe {
+        let mut time: vitasdk_sys::SceDateTime = std::mem::zeroed();
+        if vitasdk_sys::sceRtcGetCurrentClockLocalTime(&mut time) >= 0 {
+            if let Some(date_time) =
+                chrono::NaiveDate::from_ymd_opt(time.year as i32, time.month as u32, time.day as u32).and_then(|date| date.and_hms_opt(time.hour as u32, time.minute as u32, time.second as u32))
+            {
+                return date_time;
+            }
+        }
+    }
+    chrono::Local::now().naive_local()
+}
+
+#[cfg(not(target_os = "vita"))]
+fn local_now() -> NaiveDateTime {
+    chrono::Local::now().naive_local()
+}
 
 #[bitsize(8)]
 #[derive(FromBits)]
@@ -138,7 +160,7 @@ impl Rtc {
         let (year, month, day, weekday, hour, is_pm, min, sec) = if IS_DEBUG {
             (2000, 1, 1, 0, 11, false, 0, 0)
         } else {
-            let local_now = chrono::Local::now();
+            let local_now = local_now();
 
             let year = local_now.year() as u32 % 100;
             let month = local_now.month() as u8;

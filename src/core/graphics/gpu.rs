@@ -281,6 +281,7 @@ impl Emu {
                     self.gpu.disp_cap_cnt,
                     &mut self.gpu.gpu_3d_regs,
                     !self.settings.geometry_3d_skip(),
+                    !self.settings.frameskip(),
                     &mut self.breakout_imm,
                 );
 

@@ -491,7 +491,7 @@ impl Presenter {
             let right_stick_x = (pressed.rx as f32 - 127.0) / 127.0;
             let right_stick_y = (pressed.ry as f32 - 127.0) / 127.0;
             let stick_touch = self.stick_touch_state.update(right_stick_x, right_stick_y, settings);
-            stick_keymap &= crate::presenter::stick_trigger_keymap(right_stick_x, settings);
+            stick_keymap &= crate::presenter::stick_trigger_keymap(right_stick_x, right_stick_y, settings);
 
             let mut rear_touch = None;
             if settings.rear_touch() {

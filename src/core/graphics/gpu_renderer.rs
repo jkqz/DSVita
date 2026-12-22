@@ -355,6 +355,7 @@ impl GpuRenderer {
         disp_cap_cnt: DispCapCnt,
         registers_3d: &mut Gpu3DRegisters,
         sync_3d: bool,
+        wait_for_render: bool,
         breakout_imm: &mut bool,
     ) {
         if self.sample_2d {
@@ -368,6 +369,14 @@ impl GpuRenderer {
         }
 
         let mut rendering = self.rendering.lock().unwrap();
+
+        if wait_for_render && self.ready_2d && !self.pause {
+            // Frameskip off: hold the guest until the previous frame is drawn, so this one is
+            // handed off instead of dropped. Time out so a missed wakeup can only stall briefly.
+            while *rendering && !self.is_quit() {
+                rendering = self.rendering_condvar.wait_timeout(rendering, Duration::from_millis(50)).unwrap().0;
+            }
+        }
 
         if !*rendering && self.ready_2d {
             trace_2d(Trace2D::Handoff);
@@ -417,13 +426,20 @@ impl GpuRenderer {
         }
     }
 
-    unsafe fn merge_screens(&self, screens: [(GLuint, &[f32; 16], f32, f32); 2], top_index: usize) {
+    unsafe fn merge_screens(&self, screens: [(GLuint, &[f32; 16], f32, f32); 2], top_index: usize, linear_filter: bool) {
         let bottom_index = (top_index + 1) & 1;
         let (top_fbo_color, top_vertices_coords, top_wide_screen_coefficient, top_alpha) = screens[top_index];
         let (bottom_fbo_color, bottom_vertices_coords, bottom_wide_screen_coefficient, bottom_alpha) = screens[bottom_index];
         if top_alpha < bottom_alpha {
-            return self.merge_screens(screens, bottom_index);
+            return self.merge_screens(screens, bottom_index, linear_filter);
         }
+
+        // The screen textures are sampled with nearest filtering everywhere else, so only
+        // switch them to linear for this draw and switch back afterwards
+        let set_filter = |filter: GLuint| {
+            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, filter as _);
+            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, filter as _);
+        };
 
         gl::UseProgram(self.merge_program);
 
@@ -433,16 +449,28 @@ impl GpuRenderer {
         gl::Uniform1f(self.merge_width_coefficient_uniform, top_wide_screen_coefficient);
         gl::Uniform1f(self.merge_alpha_uniform, top_alpha);
         gl::BindTexture(gl::TEXTURE_2D, top_fbo_color);
+        if linear_filter {
+            set_filter(gl::LINEAR);
+        }
         gl::EnableVertexAttribArray(0);
         gl::VertexAttribPointer(0, 4, gl::FLOAT, gl::FALSE, 0, top_vertices_coords.as_ptr() as _);
         gl::DrawArrays(gl::TRIANGLE_FAN, 0, 4);
+        if linear_filter {
+            set_filter(gl::NEAREST);
+        }
 
         gl::Uniform1f(self.merge_width_coefficient_uniform, bottom_wide_screen_coefficient);
         gl::Uniform1f(self.merge_alpha_uniform, bottom_alpha);
         gl::BindTexture(gl::TEXTURE_2D, bottom_fbo_color);
+        if linear_filter {
+            set_filter(gl::LINEAR);
+        }
         gl::EnableVertexAttribArray(0);
         gl::VertexAttribPointer(0, 4, gl::FLOAT, gl::FALSE, 0, bottom_vertices_coords.as_ptr() as _);
         gl::DrawArrays(gl::TRIANGLE_FAN, 0, 4);
+        if linear_filter {
+            set_filter(gl::NEAREST);
+        }
 
         gl::BindTexture(gl::TEXTURE_2D, 0);
         gl::Disable(gl::BLEND);
@@ -831,7 +859,7 @@ impl GpuRenderer {
                     screen_layout.get_screen_top()
                 };
                 let bottom_screen = (b_fbo_color, bottom_screen.0, 1.0, bottom_screen.1);
-                self.merge_screens([top_screen, bottom_screen], 0);
+                self.merge_screens([top_screen, bottom_screen], 0, settings.smooth_screens());
             }
 
             if settings.show_debug_stats() {
@@ -977,6 +1005,7 @@ impl GpuRenderer {
                 self.pause = pause;
                 let mut rendering = self.rendering.lock().unwrap();
                 *rendering = false;
+                self.rendering_condvar.notify_all();
             }
 
             {

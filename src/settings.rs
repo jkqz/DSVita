@@ -72,11 +72,17 @@ pub enum RightStickMode {
     TouchCamera = 1,
     #[strum(serialize = "L and R triggers")]
     TriggerLR = 2,
+    #[strum(serialize = "Touch pointer")]
+    TouchPointer = 3,
+    #[strum(serialize = "D-Pad")]
+    DPad = 4,
+    #[strum(serialize = "Face buttons")]
+    FaceButtons = 5,
 }
 
 impl From<u8> for RightStickMode {
     fn from(value: u8) -> Self {
-        debug_assert!(value <= RightStickMode::TriggerLR as u8);
+        debug_assert!(value <= RightStickMode::FaceButtons as u8);
         unsafe { std::mem::transmute(value) }
     }
 }
@@ -272,6 +278,7 @@ pub(crate) enum SettingId {
     Audio,
     AudioStretching,
     Geometry3DSkip,
+    Frameskip,
     Upscale3DFactor,
     ScreenLayout,
     Widescreen,
@@ -279,6 +286,7 @@ pub(crate) enum SettingId {
     TopScreenScale,
     BottomScreenScale,
     TapCornerToSwap,
+    SmoothScreens,
     StreamTopScreen,
     Language,
     Controls,
@@ -319,6 +327,13 @@ impl SettingId {
                 true,
                 SettingGroup::Graphics,
             ),
+            SettingId::Frameskip => Setting::new(
+                "Frameskip",
+                "Drops frames the Vita can't draw in time, so the game keeps full speed. Turn off to show every frame: smoother looking, but the game slows down when rendering can't keep up.",
+                SettingValue::Bool(true),
+                true,
+                SettingGroup::Graphics,
+            ),
             SettingId::Upscale3DFactor => Setting::new("Upscale 3D factor", "Renders 3D graphics at a higher internal resolution. Higher values look sharper but run slower.", Gpu3DRenderer::upscale_factor_settings_value(), true, SettingGroup::Graphics),
             SettingId::ScreenLayout => Setting::new("Screen Layout", "How the two screens are arranged on the display. In-game: PS + L or PS + R cycles through layouts.", SettingValue::List(ListInner::new(0, vec![])), true, SettingGroup::Screen),
             SettingId::Widescreen => Setting::new("Wide 3D screen", "Experimental widescreen hack for 3D. Can cause glitches. Only available with the single, focus-overlap or custom layouts.", Gpu3DRenderer::widescreen_settings_value(), true, SettingGroup::Graphics),
@@ -326,6 +341,13 @@ impl SettingId {
             SettingId::TopScreenScale => Setting::new("Top screen scale", "Size of the top screen. In-game: PS + Square cycles sizes.", ScreenLayout::scale_settings_value(), true, SettingGroup::Screen),
             SettingId::BottomScreenScale => Setting::new("Bottom screen scale", "Size of the bottom screen. In-game: PS + Circle cycles sizes.", ScreenLayout::scale_settings_value(), true, SettingGroup::Screen),
             SettingId::TapCornerToSwap => Setting::new("Tap corner to swap screens", "Tap the bottom-right corner of the screen to swap the large and small screens (same as PS + Cross).", SettingValue::Bool(false), true, SettingGroup::Screen),
+            SettingId::SmoothScreens => Setting::new(
+                "Smooth screens",
+                "Bilinear filtering when the screens are scaled up. Looks softer and less pixelated, especially in 2D games.",
+                SettingValue::Bool(false),
+                true,
+                SettingGroup::Screen,
+            ),
             SettingId::StreamTopScreen => Setting::new("Stream top screen", "Stream top screen over a modified version of udcd-uvc. You need to have CapUnlocker and a custom version of udcd-uvc installed. You can find the instructions in the Readme.", SettingValue::Bool(false), false, SettingGroup::Screen),
             SettingId::Language => Setting::new("Language", "Preferred in-game language. Only applies if the game actually includes it.", Language::iter().into(), false, SettingGroup::System),
             SettingId::Controls => Setting::new("Controls", "Custom button mapping to use. Create profiles under Global settings.", SettingValue::List(ListInner::new(0, vec![])), true, SettingGroup::System),
@@ -333,9 +355,9 @@ impl SettingId {
             SettingId::RightStickMode => Setting::new(
                 "Right stick function",
                 if cfg!(target_os = "vita") {
-                    "What the right analog stick does. 'Touch camera' drags the touchscreen around the pivot point below, for camera control in 3D games with touch aiming. 'L and R triggers' holds L when the stick moves left and R when it moves right."
+                    "What the right analog stick does. 'Touch camera' drags the touchscreen around the pivot point below, for camera control in 3D games with touch aiming. 'L and R triggers' holds L when the stick moves left and R when it moves right. 'Touch pointer' holds the pen around the pivot point, as far out as the stick is pushed, for as long as it is held. 'D-Pad' and 'Face buttons' press the D-Pad or A/B/X/Y in the stick's direction (for rotated screens or looking around in games like Metroid Prime Hunters)."
                 } else {
-                    "What the emulated right stick (hold the right mouse button and drag) does. 'Touch camera' drags the touchscreen around the pivot point below, for camera control in 3D games with touch aiming. 'L and R triggers' holds L when the stick moves left and R when it moves right."
+                    "What the emulated right stick (hold the right mouse button and drag) does. 'Touch camera' drags the touchscreen around the pivot point below, for camera control in 3D games with touch aiming. 'L and R triggers' holds L when the stick moves left and R when it moves right. 'Touch pointer' holds the pen around the pivot point, as far out as the stick is pushed, for as long as it is held. 'D-Pad' and 'Face buttons' press the D-Pad or A/B/X/Y in the stick's direction."
                 },
                 RightStickMode::iter().into(),
                 true,
@@ -438,6 +460,10 @@ impl Settings {
         unsafe { self.0[SettingId::TapCornerToSwap as usize].value.as_bool().unwrap_unchecked() }
     }
 
+    pub fn smooth_screens(&self) -> bool {
+        unsafe { self.0[SettingId::SmoothScreens as usize].value.as_bool().unwrap_unchecked() }
+    }
+
     pub fn controls_index(&self) -> usize {
         unsafe { self.0[SettingId::Controls as usize].value.as_list().unwrap_unchecked().0 }
     }
@@ -476,6 +502,10 @@ impl Settings {
 
     pub fn geometry_3d_skip(&self) -> bool {
         unsafe { self.0[SettingId::Geometry3DSkip as usize].value.as_bool().unwrap_unchecked() }
+    }
+
+    pub fn frameskip(&self) -> bool {
+        unsafe { self.0[SettingId::Frameskip as usize].value.as_bool().unwrap_unchecked() }
     }
 
     pub fn upscale_3d_factor(&self) -> u8 {

@@ -97,7 +97,13 @@ impl StickTouchState {
         /// Pen speed in pixels per poll at full deflection and 100% sensitivity.
         const SPEED: f32 = 4.0;
 
-        if settings.right_stick_mode() != crate::settings::RightStickMode::TouchCamera {
+        let mode = settings.right_stick_mode();
+        if mode == crate::settings::RightStickMode::TouchPointer {
+            self.offset = None;
+            self.lift = 0;
+            return Self::pointer(stick_x, stick_y, settings);
+        }
+        if mode != crate::settings::RightStickMode::TouchCamera {
             self.offset = None;
             self.lift = 0;
             return None;
@@ -133,17 +139,56 @@ impl StickTouchState {
     }
 }
 
-/// Keymap mask for the 'L and R triggers' right stick mode: clears (presses) the
-/// TriggerL bit while the stick points left and the TriggerR bit while it points
-/// right. All bits set when the mode is off or the stick rests in the deadzone.
-pub fn stick_trigger_keymap(stick_x: f32, settings: &crate::settings::Settings) -> u32 {
+impl StickTouchState {
+    /// 'Touch pointer' mode: the pen sits away from the pivot by the stick deflection
+    /// (full deflection = TRAVEL pixels) and stays down while the stick is held, so
+    /// games that follow the stylus (e.g. the fairy in Phantom Hourglass) keep moving
+    /// instead of snapping back after every swipe.
+    fn pointer(stick_x: f32, stick_y: f32, settings: &crate::settings::Settings) -> Option<(i16, i16)> {
+        const DEADZONE: f32 = 0.15;
+        const TRAVEL: f32 = 80.0;
+        let len = (stick_x * stick_x + stick_y * stick_y).sqrt();
+        if len < DEADZONE {
+            return None;
+        }
+        let scale = ((len - DEADZONE) / (1.0 - DEADZONE)).min(1.0) / len * TRAVEL * settings.right_stick_touch_sensitivity();
+        let (pivot_x, pivot_y) = settings.right_stick_touch_pivot();
+        let x = (pivot_x as f32 + stick_x * scale).round().clamp(0.0, crate::core::graphics::gpu::DISPLAY_WIDTH as f32 - 1.0);
+        let y = (pivot_y as f32 + stick_y * scale).round().clamp(0.0, crate::core::graphics::gpu::DISPLAY_HEIGHT as f32 - 1.0);
+        Some((x as i16, y as i16))
+    }
+}
+
+/// Keymap mask for the right stick button modes: clears (presses) the bits of the
+/// guest keys the stick points at. 'L and R triggers' presses L left and R right;
+/// 'D-Pad' and 'Face buttons' press the matching direction (two at once on diagonals).
+/// All bits set when no button mode is active or the stick rests in the deadzone.
+pub fn stick_trigger_keymap(stick_x: f32, stick_y: f32, settings: &crate::settings::Settings) -> u32 {
+    use crate::core::input::Keycode;
+    use crate::settings::RightStickMode;
     const THRESHOLD: f32 = 0.5;
     let mut keymap = 0xFFFFFFFF;
-    if settings.right_stick_mode() == crate::settings::RightStickMode::TriggerLR {
-        if stick_x < -THRESHOLD {
-            keymap &= !(1 << crate::core::input::Keycode::TriggerL as u8);
-        } else if stick_x > THRESHOLD {
-            keymap &= !(1 << crate::core::input::Keycode::TriggerR as u8);
+    let directions = match settings.right_stick_mode() {
+        RightStickMode::TriggerLR => {
+            if stick_x < -THRESHOLD {
+                keymap &= !(1 << Keycode::TriggerL as u8);
+            } else if stick_x > THRESHOLD {
+                keymap &= !(1 << Keycode::TriggerR as u8);
+            }
+            return keymap;
+        }
+        // Left, up, right, down
+        RightStickMode::DPad => [Keycode::Left, Keycode::Up, Keycode::Right, Keycode::Down],
+        RightStickMode::FaceButtons => [Keycode::Y, Keycode::X, Keycode::A, Keycode::B],
+        _ => return keymap,
+    };
+    if stick_x * stick_x + stick_y * stick_y > THRESHOLD * THRESHOLD {
+        const AXES: [(f32, f32); 4] = [(-1.0, 0.0), (0.0, -1.0), (1.0, 0.0), (0.0, 1.0)];
+        for ((x, y), key) in AXES.into_iter().zip(directions) {
+            // 0.38 ~ cos(67.5°): straight directions press one key, diagonals press two
+            if stick_x * x + stick_y * y > 0.38 * (stick_x * stick_x + stick_y * stick_y).sqrt() {
+                keymap &= !(1 << key as u8);
+            }
         }
     }
     keymap

@@ -85,6 +85,7 @@ vitasdk-sys = { version = "0.3.2", features = [
     "SceLibKernel_stub",
     "ScePgf_stub",
     "ScePower_stub",
+    "SceRtc_stub",
     #    "SceRazorCapture_stub",
     "SceShaccCg_stub",
     "SceShellSvc_stub",

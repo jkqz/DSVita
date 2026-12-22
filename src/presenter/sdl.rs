@@ -442,7 +442,7 @@ impl Presenter {
         let (right_stick_x, right_stick_y) = right_stick.unwrap_or((0.0, 0.0));
         let stick_touch = self.stick_touch_state.update(right_stick_x, right_stick_y, settings);
         let mut keymap = keymap;
-        keymap &= crate::presenter::stick_trigger_keymap(right_stick_x, settings);
+        keymap &= crate::presenter::stick_trigger_keymap(right_stick_x, right_stick_y, settings);
 
         // Middle-mouse rear touch emulation: window position -> DS touchscreen, absolute
         let rear_touch = if self.middle_mouse_pressed && settings.rear_touch() {
